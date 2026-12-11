@@ -203,6 +203,10 @@ nav button.on::after{content:""; position:absolute; top:-6px; left:50%; width:24
 .word{font-family:Georgia,serif; font-size:35px; text-align:center; line-height:1.18;
   letter-spacing:-.015em; color:var(--txt)}
 .face.back .word{font-size:28px; color:var(--amber2)}
+/* Eigener Beispielsatz auf der Rückseite (seit 1.3) */
+.face .ex{font-family:Georgia,serif; font-style:italic; font-size:16px; line-height:1.4;
+  text-align:center; color:var(--dim); margin-top:14px; max-width:100%; overflow-wrap:anywhere}
+.wordrow .wex{display:block; font-style:italic; color:var(--faint); margin-top:2px}
 .hint{position:absolute; bottom:14px; font-family:ui-monospace,monospace;
   font-size:9.5px; letter-spacing:.08em; color:var(--faint); text-transform:uppercase}
 .spk{margin-top:18px; border:1px solid rgba(245,158,11,.3);
@@ -2016,7 +2020,23 @@ function save(){
   clearTimeout(saveT);
   saveT=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(S));
     document.getElementById("saveinfo").textContent="Automatisch gespeichert "+new Date().toLocaleTimeString("de-DE");
-  }catch(e){}},300);
+    if(saveFail){saveFail=false;const b=$("banner");if(b)b.style.display="none";}
+  }catch(e){speicherFehler(e);}},300);
+}
+/* Scheitert das Speichern, sagt die App es jetzt laut. Vorher wurde der Fehler still
+   geschluckt: Neue Wörter standen bis zum Schließen da und fehlten beim nächsten Start.
+   Häufigster Grund ist ein voller Speicher. Alle Apps unter derselben github.io-Adresse
+   (Halbe Stunde, Finanzen, Taschengeld …) teilen sich rund 5 MB. */
+let saveFail=false;
+function speicherFehler(e){
+  const voll=e&&(e.name==="QuotaExceededError"||e.code===22||/quota|exceeded/i.test(e.message||""));
+  const t=voll
+    ?"Speichern fehlgeschlagen: Der Speicher ist voll. Neue Einträge gehen beim Schließen verloren. Tippen für Sicherung."
+    :"Speichern fehlgeschlagen ("+((e&&e.message)||e)+"). Tippen für Sicherung.";
+  const s=$("saveinfo"); if(s)s.textContent=t;
+  const b=$("banner"); if(b){b.textContent=t;b.style.display="block";}
+  if(!saveFail)toast(voll?"Speicher voll – nicht gespeichert":"Nicht gespeichert");
+  saveFail=true;
 }
 document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="hidden"&&storageOk){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}});
 
@@ -2026,7 +2046,8 @@ function packState(){
   const now=Date.now(), st=S.stats, today=dayIdx();
   return JSON.stringify({v:1,
     c:Object.entries(S.cards).map(([en,k])=>[en,k.box,Math.round((k.due-now)/3600000)]),
-    x:S.extra.map(w=>[w.en,w.de,w.level,w.src==="me"?1:0]),
+    /* x[4] = Beispielsatz, nur wenn vorhanden (seit 1.3). Ältere Leser ignorieren ihn. */
+    x:S.extra.map(w=>w.ex?[w.en,w.de,w.level,w.src==="me"?1:0,w.ex]:[w.en,w.de,w.level,w.src==="me"?1:0]),
     /* s[0..2] wie immer, ab s[3] neu: beste Serie, Tagesziele, Chat, Sprechen,
        Tage seit letzter Übung, heutige Punkte. Ältere Leser ignorieren den Rest. */
     s:[st.streak,st.reviews,st.correct,st.best,st.goalDays,st.chats,st.spoken,lastAgo(),todayPts(),st.fixed,
@@ -2054,7 +2075,7 @@ function unpackState(t){
   (o.m||[]).forEach(([id,ago])=>{medals[id]=today-(ago||0);});
   const ago=s.length>7?s[7]:99;
   return {cards:cards,
-    extra:(o.x||[]).map(([en,de,lv,me])=>({en:en,de:de,level:lv,src:me?"me":"ai"})), chat:[],
+    extra:(o.x||[]).map(([en,de,lv,me,ex])=>{const w={en:en,de:de,level:lv,src:me?"me":"ai"};if(ex)w.ex=ex;return w;}), chat:[],
     gram:gram, hist:Array.isArray(o.h)?o.h:[],
     errs:(o.e||[]).map(r=>r[0]===0
       ?{k:"g",topic:(GRAMMAR[r[1]]||{}).t||"",q:r[2],a:r[3],w:r[4],n:r[5]||1,ok:r[6]||0,t:Date.now()}
@@ -2077,7 +2098,7 @@ function saeubern(o){
   Object.entries(obj(o.cards)).forEach(([en,k])=>{
     if(k&&typeof k==="object")r.cards[en]={box:Math.min(5,Math.max(1,Math.round(num(k.box))||1)),due:num(k.due)};});
   r.extra=(Array.isArray(o.extra)?o.extra:[]).filter(w=>w&&txt(w.en)&&txt(w.de))
-    .map(w=>({en:w.en,de:w.de,level:txt(w.level),src:w.src==="me"?"me":"ai"}));
+    .map(w=>{const x={en:w.en,de:w.de,level:txt(w.level),src:w.src==="me"?"me":"ai"};if(txt(w.ex))x.ex=w.ex;return x;});
   r.chat=(Array.isArray(o.chat)?o.chat:[]).filter(m=>m&&(m.role==="user"||m.role==="assistant")&&txt(m.content))
     .map(m=>{const x={role:m.role,content:m.content};if(txt(m.correction))x.correction=m.correction;return x;});
   Object.entries(obj(o.gram)).forEach(([t,g])=>{
@@ -2343,8 +2364,8 @@ function checkScroll(){
    den alten Text wiederherstellt. Diese Falle hat schon zweimal zugeschlagen. */
 function clearField(id){const el=$(id); if(el)el.value="";}
 function syncForms(){
-  const e=$("nwEn"), d=$("nwDe"), l=$("nwLv"), t=$("typedbox"), c=$("chatin");
-  if(e)V.nwEn=e.value; if(d)V.nwDe=d.value; if(l)V.nwLv=l.value;
+  const e=$("nwEn"), d=$("nwDe"), l=$("nwLv"), x=$("nwEx"), t=$("typedbox"), c=$("chatin");
+  if(e)V.nwEn=e.value; if(d)V.nwDe=d.value; if(l)V.nwLv=l.value; if(x)V.nwEx=x.value;
   if(t)P.typed=t.value;
   if(c)C.draft=c.value;
   const eq=E.on&&E.queue&&E.queue[E.idx];
@@ -2364,7 +2385,7 @@ function render(){
 
 /* ================= Karten ================= */
 let V={level:"A1",reverse:false,queue:[],idx:0,flipped:false,right:0,wrong:0,loading:false,err:"",
-  view:"cards",nwEn:"",nwDe:"",nwLv:"B1",msg:"",prog:"",added:0};
+  view:"cards",nwEn:"",nwDe:"",nwLv:"B1",nwEx:"",edit:"",msg:"",prog:"",added:0};
 function pool(){return V.level==="Alle"?allWords():allWords().filter(w=>w.level===V.level);}
 function buildRound(){
   const now=Date.now(), p=pool();
@@ -2413,16 +2434,48 @@ async function loadMore(n){
 function addWord(){
   syncForms();
   const en=String(V.nwEn||"").trim().toLowerCase(), de=String(V.nwDe||"").trim(), lv=V.nwLv||"B1";
+  const ex=String(V.nwEx||"").trim().replace(/\s+/g," ");
   if(!en||!de){V.msg="Bitte englisches und deutsches Wort eintragen.";render();return;}
-  if(allWords().some(w=>w.en===en)){V.msg="„"+en+"“ liegt schon im Kasten.";render();return;}
-  S.extra.push({en:en,de:de,level:lv,src:"me"});
-  V.nwEn="";V.nwDe="";V.msg="„"+en+"“ hinzugefügt.";
-  clearField("nwEn");clearField("nwDe");
+  const alt=V.edit?S.extra.find(w=>w.en===V.edit):null;
+  if(allWords().some(w=>w.en===en&&w!==alt)){
+    const da=allWords().find(w=>w.en===en);
+    V.msg="„"+en+"“ liegt schon im Kasten ("+da.de+").";render();return;}
+  if(alt){
+    /* Bearbeiten: Hat sich das englische Wort geändert, zieht die Lernkarte mit um. */
+    if(alt.en!==en&&S.cards[alt.en]){S.cards[en]=S.cards[alt.en];delete S.cards[alt.en];}
+    V.queue=V.queue.filter(w=>w!==alt);
+    alt.en=en;alt.de=de;alt.level=lv;
+    if(ex)alt.ex=ex;else delete alt.ex;
+    V.msg="„"+en+"“ gespeichert.";
+  }else{
+    const w={en:en,de:de,level:lv,src:"me"}; if(ex)w.ex=ex;
+    S.extra.push(w);
+    V.msg="„"+en+"“ hinzugefügt.";
+  }
+  V.edit="";V.nwEn="";V.nwDe="";V.nwEx="";
+  clearField("nwEn");clearField("nwDe");clearField("nwEx");
   save();buildRound();render();
+}
+/* Eigenes Wort ins Formular laden. Werte direkt ins DOM schreiben, weil syncForms()
+   beim Neuzeichnen das DOM zurückliest (siehe CLAUDE.md, Render-Muster). */
+function editWord(en){
+  const w=S.extra.find(x=>x.en===en); if(!w)return;
+  V.view="words";V.edit=en;V.msg="";
+  const set=(id,v)=>{const el=$(id);if(el)el.value=v;};
+  set("nwEn",w.en);set("nwDe",w.de);set("nwLv",w.level||"B1");set("nwEx",w.ex||"");
+  V.nwEn=w.en;V.nwDe=w.de;V.nwLv=w.level||"B1";V.nwEx=w.ex||"";
+  render();
+  const m=$("main");if(m)m.scrollTop=0;
+}
+function cancelEdit(){
+  V.edit="";V.msg="";V.nwEn="";V.nwDe="";V.nwEx="";
+  clearField("nwEn");clearField("nwDe");clearField("nwEx");
+  render();
 }
 function delWord(en){
   S.extra=S.extra.filter(w=>w.en!==en);
   delete S.cards[en];
+  if(V.edit===en){V.edit="";clearField("nwEn");clearField("nwDe");clearField("nwEx");V.nwEn="";V.nwDe="";V.nwEx="";}
   V.queue=V.queue.filter(w=>w.en!==en);
   if(V.idx>V.queue.length)V.idx=V.queue.length;
   V.msg="„"+en+"“ gelöscht.";
@@ -2484,11 +2537,13 @@ function statsHtml(){
 }
 
 function wordsHtml(){
-  let h='<div class="card"><h3>Eigenes Wort anlegen</h3>';
+  let h='<div class="card"><h3>'+(V.edit?"Wort bearbeiten":"Eigenes Wort anlegen")+'</h3>';
   h+='<input type="text" id="nwEn" value="'+esc(V.nwEn||"")+'" placeholder="englisch" lang="en" autocapitalize="none" autocorrect="off">';
   h+='<input type="text" id="nwDe" value="'+esc(V.nwDe||"")+'" placeholder="deutsch">';
   h+='<select id="nwLv">'+LEVELS.map(l=>'<option value="'+l+'"'+((V.nwLv||"B1")===l?" selected":"")+'>'+l+'</option>').join("")+'</select>';
-  h+='<button class="btn primary" onclick="addWord()">Hinzufügen</button>';
+  h+='<textarea id="nwEx" rows="2" placeholder="Beispielsatz (optional), z. B. Let me know when it suits you." lang="en" autocapitalize="sentences">'+esc(V.nwEx||"")+'</textarea>';
+  h+='<button class="btn primary" onclick="addWord()">'+(V.edit?"Speichern":"Hinzufügen")+'</button>';
+  if(V.edit)h+='<button class="btn" onclick="cancelEdit()">Abbrechen</button>';
   if(V.msg)h+='<p class="why">'+esc(V.msg)+'</p>';
   h+='</div>';
 
@@ -2497,10 +2552,11 @@ function wordsHtml(){
     h+='<p class="why">Noch keine. '+WORDS.length+' Wörter sind fest eingebaut. Lege oben eigene an oder lade welche per KI nach.</p>';
   }else{
     const mine=S.extra.filter(w=>w.src==="me").length;
-    h+='<p class="why">'+S.extra.length+' zusätzlich zu den '+WORDS.length+' fest eingebauten, davon '+mine+' selbst angelegt.</p>';
+    h+='<p class="why">'+S.extra.length+' zusätzlich zu den '+WORDS.length+' fest eingebauten, davon '+mine+' selbst angelegt. Antippen zum Bearbeiten, etwa für einen Beispielsatz.</p>';
     S.extra.slice().reverse().slice(0,80).forEach(w=>{
-      h+='<div class="wordrow"><span><b>'+esc(w.en)+'</b> — '+esc(w.de)
-       +' <i class="mono">'+esc(w.level||"")+(w.src==="me"?" · eigen":"")+'</i></span>'
+      h+='<div class="wordrow"><span onclick="editWord('+esc(JSON.stringify(w.en))+')" style="cursor:pointer;flex:1"><b>'+esc(w.en)+'</b> — '+esc(w.de)
+       +' <i class="mono">'+esc(w.level||"")+(w.src==="me"?" · eigen":"")+'</i>'
+       +(w.ex?'<i class="wex">'+esc(w.ex)+'</i>':"")+'</span>'
        +'<button class="x" style="width:30px;height:30px;font-size:13px;flex:0 0 auto" onclick="delWord('
        +esc(JSON.stringify(w.en))+')">&#10005;</button></div>';
     });
@@ -2542,7 +2598,7 @@ function renderVocab(){
     const front=V.reverse?w.de:w.en, back=V.reverse?w.en:w.de;
     h+='<div class="flip'+(V.flipped?" turned":"")+'" onclick="V.flipped=!V.flipped;render()"><div class="inner">';
     h+='<div class="face"><div class="word">'+esc(front)+'</div>'+(!V.reverse?'<button class="spk" onclick="event.stopPropagation();speak('+esc(JSON.stringify(w.en))+')">&#128264;</button>':"")+'<span class="hint">tippen zum Umdrehen</span></div>';
-    h+='<div class="face back"><div class="word">'+esc(back)+'</div>'+(V.reverse?'<button class="spk" onclick="event.stopPropagation();speak('+esc(JSON.stringify(w.en))+')">&#128264;</button>':"")+'</div>';
+    h+='<div class="face back"><div class="word">'+esc(back)+'</div>'+(w.ex?'<div class="ex" lang="en">'+esc(w.ex)+'</div>':"")+(V.reverse?'<button class="spk" onclick="event.stopPropagation();speak('+esc(JSON.stringify(w.en))+')">&#128264;</button>':"")+'</div>';
     h+='</div></div>';
     h+=V.flipped
       ?'<div class="row"><button class="btn bad" onclick="grade(false)">✕ Nochmal</button><button class="btn good" onclick="grade(true)">✓ Gewusst</button></div>'
